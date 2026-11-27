@@ -6,12 +6,8 @@
 // small steps, losses cut early, and no position left to drift.
 //
 // Entry waits for a coin to show real buying (several distinct buyers,
-// buy volume ahead of sell volume, price up a little from its first
-// print but not parabolic), then buys one small stake. Exits bank half
-// at a small gain, take the rest at a larger one, stop out on a small
-// loss, trail a peak once it exists, and free the slot when a position
-// goes stale. Everything is derived from the batch and the slot, so two
-// runs on the same data produce byte-identical orders.
+// buy volume ahead of sell volume), rise first to prove demand, then
+// pull back a little: the buy goes in on the dip, not on the spike.
 
 import { LAMPORTS_PER_SOL, runBot, type BuyInput, type SellInput } from './vendor/makefun-bot.ts';
 
@@ -21,19 +17,21 @@ const SLIPPAGE_BPS = 1000;
 const MIN_TRADES = 6;
 const MIN_BUYERS = 4;
 const MIN_BUY_SHARE_NUM = 55;
-const MIN_RISE_BPS = 50;
-const MAX_RISE_BPS = 2000;
-const BANK_BPS = 500;
-const TAKE_BPS = 1000;
-const STOP_BPS = 600;
-const TRAIL_DROP_BPS = 300;
-const STALE_SLOTS = 4500;
-const STALE_EXIT_BPS = 50;
+const BANK_BPS = 400;
+const TAKE_BPS = 800;
+const STOP_BPS = 500;
+const TRAIL_DROP_BPS = 250;
+const STALE_SLOTS = 9000;
+const STALE_EXIT_BPS = -200;
 const PRUNE_SLOTS = 20000;
+const PEAK_RISE_BPS = 400;
+const PULLBACK_MIN_BPS = 150;
+const PULLBACK_MAX_BPS = 600;
 
 interface Coin {
   firstPrice: number;
   lastPrice: number;
+  peakPrice: number;
   peakReturnBps: number;
   trades: number;
   buyVol: bigint;
@@ -83,6 +81,7 @@ await runBot({
         c = {
           firstPrice: p,
           lastPrice: p,
+          peakPrice: p,
           peakReturnBps: 0,
           trades: 0,
           buyVol: 0n,
@@ -97,6 +96,7 @@ await runBot({
         coins.set(e.mint, c);
       }
       c.lastPrice = p;
+      if (p > c.peakPrice) c.peakPrice = p;
       c.lastSlot = batch.slot;
       if (e.event === 'TradeEvent') {
         c.trades += 1;
@@ -149,8 +149,12 @@ await runBot({
         const totalVol = c.buyVol + c.sellVol;
         if (totalVol <= 0n) continue;
         if ((c.buyVol * 100n) / totalVol < BigInt(MIN_BUY_SHARE_NUM)) continue;
-        const rise = bpsChange(c.firstPrice, c.lastPrice);
-        if (rise < MIN_RISE_BPS || rise > MAX_RISE_BPS) continue;
+        // Buy the pullback, not the top: the coin proved buyers exist by
+        // rising first, then gave some of it back while buy flow stayed ahead.
+        const peakRise = bpsChange(c.firstPrice, c.peakPrice);
+        if (peakRise < PEAK_RISE_BPS) continue;
+        const pullback = bpsChange(c.lastPrice, c.peakPrice);
+        if (pullback < PULLBACK_MIN_BPS || pullback > PULLBACK_MAX_BPS) continue;
         const cap = state.maxBuyLamports(mint);
         if (cap < MIN_STAKE_LAMPORTS) continue;
         const amount = cap < STAKE_LAMPORTS ? cap : STAKE_LAMPORTS;
