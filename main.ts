@@ -6,27 +6,28 @@
 // small steps, losses cut early, and no position left to drift.
 //
 // Entry waits for a coin to show real buying (several distinct buyers,
-// buy volume ahead of sell volume), rise first to prove demand, then
-// pull back a little: the buy goes in on the dip, not on the spike.
+// buy volume ahead of sell volume), rise steadily on broad flow, and
+// still sit near its high: the buy rides a confirmed climb, not a spike
+// or a dip.
 
 import { LAMPORTS_PER_SOL, runBot, type BuyInput, type SellInput } from './vendor/makefun-bot.ts';
 
-const STAKE_LAMPORTS = 15_000_000n;
+const STAKE_LAMPORTS = 20_000_000n;
 const MIN_STAKE_LAMPORTS = 10_000_000n;
 const SLIPPAGE_BPS = 1000;
-const MIN_TRADES = 6;
-const MIN_BUYERS = 4;
-const MIN_BUY_SHARE_NUM = 55;
-const BANK_BPS = 400;
-const TAKE_BPS = 800;
-const STOP_BPS = 500;
-const TRAIL_DROP_BPS = 250;
+const MIN_TRADES = 15;
+const MIN_BUYERS = 8;
+const MIN_BUY_SHARE_NUM = 60;
+const BANK_BPS = 600;
+const TAKE_BPS = 1200;
+const STOP_BPS = 600;
+const TRAIL_DROP_BPS = 400;
 const STALE_SLOTS = 9000;
 const STALE_EXIT_BPS = -200;
 const PRUNE_SLOTS = 20000;
-const PEAK_RISE_BPS = 400;
-const PULLBACK_MIN_BPS = 150;
-const PULLBACK_MAX_BPS = 600;
+const MIN_RISE_BPS = 800;
+const MAX_RISE_BPS = 4000;
+const MAX_OFF_PEAK_BPS = 500;
 
 interface Coin {
   firstPrice: number;
@@ -149,12 +150,12 @@ await runBot({
         const totalVol = c.buyVol + c.sellVol;
         if (totalVol <= 0n) continue;
         if ((c.buyVol * 100n) / totalVol < BigInt(MIN_BUY_SHARE_NUM)) continue;
-        // Buy the pullback, not the top: the coin proved buyers exist by
-        // rising first, then gave some of it back while buy flow stayed ahead.
-        const peakRise = bpsChange(c.firstPrice, c.peakPrice);
-        if (peakRise < PEAK_RISE_BPS) continue;
-        const pullback = bpsChange(c.lastPrice, c.peakPrice);
-        if (pullback < PULLBACK_MIN_BPS || pullback > PULLBACK_MAX_BPS) continue;
+        // Buy a confirmed climb, not a spike and not a dip: the coin rose
+        // steadily on broad buying and is still near its high.
+        const rise = bpsChange(c.firstPrice, c.lastPrice);
+        if (rise < MIN_RISE_BPS || rise > MAX_RISE_BPS) continue;
+        const offPeak = bpsChange(c.lastPrice, c.peakPrice);
+        if (offPeak > MAX_OFF_PEAK_BPS) continue;
         const cap = state.maxBuyLamports(mint);
         if (cap < MIN_STAKE_LAMPORTS) continue;
         const amount = cap < STAKE_LAMPORTS ? cap : STAKE_LAMPORTS;
